@@ -1,0 +1,188 @@
+version: '3.8'
+
+services:
+  # ---------------- HDFS ----------------
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: namenode
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    environment:
+      CLUSTER_NAME: bigdata
+      CORE_CONF_fs_defaultFS: hdfs://namenode:8020
+      HDFS_CONF_dfs_namenode_name_dir: file:///hadoop/dfs/name
+    networks:
+      - bigdata
+    volumes:
+      - hadoop_namenode_data:/hadoop/dfs/name
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: datanode
+    environment:
+      CORE_CONF_fs_defaultFS: hdfs://namenode:8020
+      HDFS_CONF_dfs_data_dir: file:///hadoop/dfs/data
+      CLUSTER_NAME: bigdata
+    networks:
+      - bigdata
+    depends_on:
+      - namenode
+    volumes:
+      - hadoop_datanode_data:/hadoop/dfs/data
+
+  # ---------------- MySQL for Hive ----------------
+  mysql:
+    image: mysql:5.7
+    container_name: mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "3306:3306"
+    volumes:
+      - ./docker/mysql:/docker-entrypoint-initdb.d
+    networks:
+      - bigdata
+
+  # ---------------- Hive Metastore ----------------
+  hive-metastore:
+    image: bde2020/hive:2.3.2
+    container_name: hive-metastore
+    environment:
+      HIVE_METASTORE_DB_TYPE: mysql
+      HIVE_METASTORE_DB_HOST: mysql
+      HIVE_METASTORE_DB_PORT: 3306
+      HIVE_METASTORE_DB_NAME: metastore
+      HIVE_METASTORE_DB_USER: ${MYSQL_USER}
+      HIVE_METASTORE_DB_PASS: ${MYSQL_PASSWORD}
+      CORE_CONF_fs_defaultFS: hdfs://namenode:8020
+    ports:
+      - "9083:9083"
+    depends_on:
+      - mysql
+      - namenode
+      - datanode
+    networks:
+      - bigdata
+    volumes:
+      - ./docker/mysql/mysql-connector-j-8.0.33.jar:/opt/hive/lib/mysql-connector-java.jar
+      - ./docker/hive/hive-site.xml:/opt/hive/conf/hive-site.xml
+      - ./docker/hive/wait-for-hdfs.sh:/opt/hive/wait-for-hdfs.sh
+    command: ["/opt/hive/wait-for-hdfs.sh", "/opt/hive/bin/hive --service metastore"]
+
+  # ---------------- Hive Server2 ----------------
+  hive-server2:
+    image: bde2020/hive:2.3.2
+    container_name: hive-server2
+    environment:
+      SERVICE_PRECONDITION: "hive-metastore:9083"
+      CORE_CONF_fs_defaultFS: hdfs://namenode:8020
+    ports:
+      - "10000:10000"
+    depends_on:
+      - hive-metastore
+    networks:
+      - bigdata
+    volumes:
+      - ./docker/mysql/mysql-connector-j-8.0.33.jar:/opt/hive/lib/mysql-connector-java.jar
+      - ./docker/hive/hive-site.xml:/opt/hive/conf/hive-site.xml
+      - ./docker/hadoop/core-site.xml:/opt/hive/conf/core-site.xml
+      - ./docker/hadoop/hdfs-site.xml:/opt/hive/conf/hdfs-site.xml
+      - ./docker/hive/wait-for-hdfs.sh:/opt/hive/wait-for-hdfs.sh
+    command: ["/opt/hive/wait-for-hdfs.sh", "/opt/hive/bin/hive --service hiveserver2"]
+
+  # ---------------- NiFi ----------------
+  nifi:
+    image: apache/nifi:1.21.0
+    container_name: nifi
+    ports:
+      - "8095:8080"
+    environment:
+      NIFI_WEB_HTTP_PORT: 8080
+    networks:
+      - bigdata
+    depends_on:
+      - namenode
+      - datanode
+    volumes:
+      - ./data:/opt/input
+      - ./docker/hadoop/core-site.xml:/opt/nifi/nifi-current/conf/core-site.xml
+      - ./docker/hadoop/hdfs-site.xml:/opt/nifi/nifi-current/conf/hdfs-site.xml
+
+  # ---------------- Spark ----------------
+  spark:
+    image: bitnami/spark:3.3.3
+    container_name: spark
+    environment:
+      - SPARK_MODE=master
+      - SPARK_MASTER_HOST=spark
+    ports:
+      - "8082:8080"
+      - "7077:7077"
+    networks:
+      - bigdata
+    depends_on:
+      - namenode
+      - datanode
+      - hive-metastore
+    volumes:
+      - ./spark-scripts:/opt/spark-scripts
+      - ./docker/hive:/opt/hive
+      - ./docker/hive/hive-site.xml:/opt/hive/conf/hive-site.xml
+      - ./docker/hadoop:/opt/bitnami/spark/conf
+
+
+  spark-worker:
+    image: bitnami/spark:3.3.3
+    container_name: spark-worker
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark:7077
+    ports:
+      - "8084:8080"
+    networks:
+      - bigdata
+    depends_on:
+      - spark
+
+
+    # ---------------- Airflow ----------------
+  airflow:
+    image: apache/airflow:2.8.3 
+    container_name: airflow
+    restart: always
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY}
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+      AIRFLOW__CORE__ENABLE_XCOM_PICKLING: 'true'
+    volumes:
+      - ./docker/airflow/dags:/opt/airflow/dags
+      - ./docker/airflow/logs:/opt/airflow/logs
+      - ./docker/airflow/plugins:/opt/airflow/plugins
+      - ./spark-scripts:/opt/airflow/spark-scripts      
+      - ./docker/hive/hive-site.xml:/opt/hive/conf/hive-site.xml
+      - ./docker/hadoop/core-site.xml:/opt/airflow/core-site.xml
+      - ./docker/hadoop/hdfs-site.xml:/opt/airflow/hdfs-site.xml
+    ports:
+      - "8088:8080"
+    command: >
+      bash -c "airflow db init && airflow webserver & airflow scheduler"
+    networks:
+      - bigdata
+  
+  
+
+
+
+
+networks:
+  bigdata:
+
+volumes:
+  hadoop_namenode_data:
+  hadoop_datanode_data:

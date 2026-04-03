@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  mysql:
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+
+  hive-metastore:
+    environment:
+      HIVE_METASTORE_DB_USER: ${MYSQL_USER}
+      HIVE_METASTORE_DB_PASS: ${MYSQL_PASSWORD}
+
+  hive-server2:
+    environment:
+      HIVE_METASTORE_DB_USER: ${MYSQL_USER}
+      HIVE_METASTORE_DB_PASS: ${MYSQL_PASSWORD}
+
+  airflow:
+    environment:
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY}

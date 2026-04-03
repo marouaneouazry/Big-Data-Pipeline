@@ -1,0 +1,47 @@
+# Environment variables
+.env
+.env.local
+.env.production
+
+# Data directories
+data/
+logs/
+*.log
+
+# Docker volumes
+docker/mysql/data/
+docker/hive/data/
+docker/hive/hive-site.xml
+docker/airflow/logs/
+
+# Temporary files
+*.tmp
+*.temp
+query_output.txt
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# Spark logs
+spark-warehouse/
+metastore_db/
